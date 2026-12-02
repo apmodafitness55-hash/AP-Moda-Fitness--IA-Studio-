@@ -32,6 +32,7 @@ import { getStoreConfig } from '../utils/storeConfig';
 import { pushSystemConfigToSupabase, syncBulkSalesToSupabase, syncBulkOnlineOrdersToSupabase } from '../supabase';
 import { showToast, showConfirm } from '../lib/uiDialog';
 import { getLocalDateKey, safeLocalStorageSet, createUniqueId } from '../utils/dateUtils';
+import { getCardMachinesConfig, calculateSaleNetAmount } from '../lib/cardMachines';
 
 interface VendasListProps {
   sales: Sale[];
@@ -628,18 +629,8 @@ export default function VendasList({
   const metrics = useMemo(() => {
     const activeSales = sales.filter(s => s.status === 'Concluída');
     const totalBilled = activeSales.reduce((sum, s) => sum + s.total, 0);
-    const totalNet = activeSales.reduce((sum, s) => {
-      if (s.valor_liquido !== undefined && s.valor_liquido !== null && s.valor_liquido > 0) return sum + s.valor_liquido;
-      let fee = 0;
-      if (s.payments && Array.isArray(s.payments) && s.payments.length > 0) {
-        s.payments.forEach(p => {
-          const m = String(p.method || '').toLowerCase();
-          const r = m.includes('pix') ? 0 : (m.includes('debit') || m.includes('débito')) ? 0.0138 : (m.includes('credit') || m.includes('crédito') || m.includes('link')) ? 0.0316 : 0;
-          fee += (p.amount || 0) * r;
-        });
-      }
-      return sum + (s.total - fee);
-    }, 0);
+    const machines = getCardMachinesConfig();
+    const totalNet = activeSales.reduce((sum, s) => sum + calculateSaleNetAmount(s, machines), 0);
     const totalCost = activeSales.reduce((sum, s) => sum + (s.costTotal || 0), 0);
     const averageTicket = activeSales.length > 0 ? totalBilled / activeSales.length : 0;
     

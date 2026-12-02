@@ -1108,7 +1108,7 @@ export default function PDVTerminal({
         if (fields.method !== undefined) {
           if (fields.method === 'Cartão de Crédito' || fields.method === 'Cartão de Débito') {
             const mConfigs = getCardMachinesConfig();
-            const defaultMach = mConfigs[0] || { id: 'infinitepay', debitFee: 1.38, debitDiscount: 0, creditDiscount: 0, creditInstallments: { 3: 4.98 } };
+            const defaultMach = mConfigs[0] || { id: 'infinitepay', debitFee: 1.37, debitDiscount: 0, creditDiscount: 0, creditInstallments: { 3: 6.12 } };
             updated.cardMachine = defaultMach.id;
             updated.installments = fields.method === 'Cartão de Crédito' ? 3 : 1;
             

@@ -7,6 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { pushSystemConfigToSupabase } from '../supabase';
 import { showToast, showConfirm } from '../lib/uiDialog';
 import { safeLocalStorageSet, createUniqueId } from '../utils/dateUtils';
+import { getInfinitePayMachineConfig, DEFAULT_INFINITEPAY_LINK_RATES } from '../lib/cardMachines';
 import { 
   CreditCard, 
   QrCode, 
@@ -110,9 +111,32 @@ export default function StorefrontPaymentConfig() {
 
   // InfinitePay Configuration State
   const [infinitePayConfig, setInfinitePayConfig] = useState<InfinitePayConfigData>(() => {
+    const infMach = getInfinitePayMachineConfig();
+    const linkInst = infMach.linkRates?.creditInstallments || DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments;
+    const defaultDebit = infMach.debitFee ?? 1.37;
+    const default1x = linkInst[1] ?? 4.20;
+    const default12x = linkInst[12] ?? 16.66;
+    const defaultPix = infMach.linkRates?.pixFee ?? 0.00;
+
     const saved = localStorage.getItem('ap_infinitepay_config');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      try {
+        const parsed = JSON.parse(saved);
+        const isLegacy =
+          Math.abs(Number(parsed.debitFeePercent) - 1.38) < 0.001 &&
+          Math.abs(Number(parsed.credit1xFeePercent) - 3.16) < 0.001 &&
+          Math.abs(Number(parsed.creditInstallmentFeePercent) - 5.40) < 0.001;
+        if (isLegacy) {
+          return {
+            ...parsed,
+            pixFeePercent: defaultPix,
+            debitFeePercent: defaultDebit,
+            credit1xFeePercent: default1x,
+            creditInstallmentFeePercent: default12x
+          };
+        }
+        return parsed;
+      } catch (e) {}
     }
     return {
       handle: localStorage.getItem('infinitepay_handle') || 'ap-moda-fitness',
@@ -120,10 +144,10 @@ export default function StorefrontPaymentConfig() {
       mode: 'production',
       redirectUrl: 'https://apmodafitness2.com.br/pagamento-concluido',
       autoFillCustomerData: true,
-      pixFeePercent: 0.00,
-      debitFeePercent: 1.38,
-      credit1xFeePercent: 3.16,
-      creditInstallmentFeePercent: 5.40,
+      pixFeePercent: defaultPix,
+      debitFeePercent: defaultDebit,
+      credit1xFeePercent: default1x,
+      creditInstallmentFeePercent: default12x,
       allowInstallmentsUpTo: 12
     };
   });
@@ -509,20 +533,20 @@ export default function StorefrontPaymentConfig() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                   <div className="p-2 bg-slate-50 border border-slate-100 rounded-lg text-center">
-                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Taxa Pix</span>
-                    <span className="text-xs font-black font-mono text-emerald-600">0.00%</span>
+                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Pix (100% Integral)</span>
+                    <span className="text-xs font-black font-mono text-emerald-600">{(infinitePayConfig.pixFeePercent ?? 0).toFixed(2)}%</span>
                   </div>
                   <div className="p-2 bg-slate-50 border border-slate-100 rounded-lg text-center">
-                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Taxa Débito</span>
-                    <span className="text-xs font-black font-mono text-slate-700">1.38%</span>
+                    <span className="text-[8px] font-bold uppercase text-slate-400 block">InfiniteTap Débito</span>
+                    <span className="text-xs font-black font-mono text-slate-700">{(infinitePayConfig.debitFeePercent ?? 1.37).toFixed(2)}%</span>
                   </div>
                   <div className="p-2 bg-slate-50 border border-slate-100 rounded-lg text-center">
-                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Crédito 1x</span>
-                    <span className="text-xs font-black font-mono text-slate-700">3.16%</span>
+                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Link Online 1x</span>
+                    <span className="text-xs font-black font-mono text-slate-700">{(infinitePayConfig.credit1xFeePercent ?? 4.20).toFixed(2)}%</span>
                   </div>
                   <div className="p-2 bg-slate-50 border border-slate-100 rounded-lg text-center">
-                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Parcelado 12x</span>
-                    <span className="text-xs font-black font-mono text-pink-600">5.40% / parc.</span>
+                    <span className="text-[8px] font-bold uppercase text-slate-400 block">Link Online 12x</span>
+                    <span className="text-xs font-black font-mono text-pink-600">{(infinitePayConfig.creditInstallmentFeePercent ?? 16.66).toFixed(2)}%</span>
                   </div>
                 </div>
               </div>

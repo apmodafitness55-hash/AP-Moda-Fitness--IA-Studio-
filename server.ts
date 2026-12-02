@@ -1731,20 +1731,20 @@ app.post('/api/infinitepay/create-pix', async (req, res) => {
   }
 });
 
-// Taxas padrão InfinitePay (usadas como fallback caso ap_card_machines_rates ainda não esteja salvo)
+// Taxas padrão InfinitePay (Link Online como base para vendas online e InfiniteTap Visa/Master como maquininha; Pix 0,00% integral)
 const DEFAULT_INFINITEPAY_WEBHOOK_MACHINE = {
   id: 'infinitepay',
-  debitFee: 1.38,
+  debitFee: 1.37,
   creditInstallments: {
-    1: 3.16, 2: 4.38, 3: 4.98, 4: 5.58, 5: 6.18, 6: 6.78,
-    7: 7.38, 8: 7.98, 9: 8.58, 10: 9.18, 11: 9.78, 12: 10.38
+    1: 3.15, 2: 5.39, 3: 6.12, 4: 6.85, 5: 7.57, 6: 8.28,
+    7: 8.99, 8: 9.69, 9: 10.38, 10: 11.06, 11: 11.74, 12: 12.40
   } as Record<number, number>,
   linkRates: {
     pixFee: 0.00,
     passInterestToCustomer: false,
     creditInstallments: {
-      1: 3.16, 2: 4.38, 3: 4.98, 4: 5.58, 5: 6.18, 6: 6.78,
-      7: 7.38, 8: 7.98, 9: 8.58, 10: 9.18, 11: 9.78, 12: 10.38
+      1: 4.20, 2: 6.09, 3: 7.01, 4: 7.91, 5: 8.80, 6: 9.67,
+      7: 12.59, 8: 13.42, 9: 14.25, 10: 15.06, 11: 15.87, 12: 16.66
     } as Record<number, number>
   }
 };
@@ -1778,7 +1778,28 @@ async function resolveInfinitePayWebhookRate(db: any, paymentMethod: string, ins
       if (Array.isArray(parsed)) {
         const found = parsed.find((m: any) => m && m.id === 'infinitepay');
         if (found) {
-          machineConfig = found;
+          const isLegacyTap =
+            Math.abs(Number(found.debitFee) - 1.38) < 0.001 &&
+            Math.abs(Number(found.creditInstallments?.[1] ?? found.creditInstallments?.['1']) - 3.16) < 0.001 &&
+            Math.abs(Number(found.creditInstallments?.[12] ?? found.creditInstallments?.['12']) - 10.38) < 0.001;
+          const isLegacyLink =
+            !found.linkRates?.creditInstallments ||
+            (Math.abs(Number(found.linkRates.creditInstallments?.[1] ?? found.linkRates.creditInstallments?.['1']) - 3.16) < 0.001 &&
+             Math.abs(Number(found.linkRates.creditInstallments?.[12] ?? found.linkRates.creditInstallments?.['12']) - 10.38) < 0.001);
+
+          machineConfig = {
+            ...found,
+            debitFee: isLegacyTap ? DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.debitFee : found.debitFee,
+            creditInstallments: isLegacyTap ? DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.creditInstallments : found.creditInstallments,
+            linkRates: {
+              ...(found.linkRates || {}),
+              pixFee: found.linkRates?.pixFee ?? 0.00,
+              passInterestToCustomer: Boolean(found.linkRates?.passInterestToCustomer),
+              creditInstallments: isLegacyLink
+                ? DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.linkRates.creditInstallments
+                : found.linkRates.creditInstallments
+            }
+          };
         }
       }
     }
@@ -1787,9 +1808,8 @@ async function resolveInfinitePayWebhookRate(db: any, paymentMethod: string, ins
   }
 
   const inst = Math.min(12, Math.max(1, Math.round(Number(installments || 1))));
-  const linkRates = machineConfig.linkRates || {};
-  const machineCredit = machineConfig.creditInstallments || DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.creditInstallments;
-  const linkCredit = linkRates.creditInstallments || machineCredit;
+  const linkRates = machineConfig.linkRates || DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.linkRates;
+  const linkCredit = linkRates.creditInstallments || DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.linkRates.creditInstallments;
   const passInterestToCustomer = Boolean(linkRates.passInterestToCustomer);
 
   const pixPercent = linkRates.pixFee !== undefined && !Number.isNaN(Number(linkRates.pixFee))
@@ -1797,21 +1817,22 @@ async function resolveInfinitePayWebhookRate(db: any, paymentMethod: string, ins
     : 0;
   const debitPercent = machineConfig.debitFee !== undefined && !Number.isNaN(Number(machineConfig.debitFee))
     ? Number(machineConfig.debitFee)
-    : 1.38;
+    : 1.37;
   const credit1xPercent = Number(
-    linkCredit?.[1] ?? linkCredit?.['1'] ?? machineCredit?.[1] ?? machineCredit?.['1'] ?? 3.16
+    linkCredit?.[1] ?? linkCredit?.['1'] ?? DEFAULT_INFINITEPAY_WEBHOOK_MACHINE.linkRates.creditInstallments[1]
   );
 
+  const normalizedMethod = String(paymentMethod || '').toLowerCase();
   let ratePercent = credit1xPercent;
-  if (paymentMethod.includes('pix')) {
-    ratePercent = pixPercent;
-  } else if (paymentMethod.includes('debit') || paymentMethod.includes('debito') || paymentMethod.includes('débito')) {
+  if (normalizedMethod.includes('pix') && !normalizedMethod.includes('cart')) {
+    ratePercent = pixPercent; // Pagamentos via Pix são totalmente gratuitos (0,00% -> 100% integral)
+  } else if (normalizedMethod.includes('debit') || normalizedMethod.includes('debito') || normalizedMethod.includes('débito')) {
     ratePercent = debitPercent;
   } else {
     if (inst > 1 && passInterestToCustomer) {
       ratePercent = credit1xPercent;
     } else {
-      const instVal = linkCredit?.[inst] ?? linkCredit?.[String(inst)] ?? machineCredit?.[inst] ?? machineCredit?.[String(inst)];
+      const instVal = linkCredit?.[inst] ?? linkCredit?.[String(inst)];
       ratePercent = instVal !== undefined && !Number.isNaN(Number(instVal)) ? Number(instVal) : credit1xPercent;
     }
   }
@@ -1842,10 +1863,6 @@ const handleInfinitePayWebhook = async (req: any, res: any) => {
 
     paymentMethod = String(paymentMethod).toLowerCase();
 
-    // Determinar a taxa exata com base na tabela unificada (ap_card_machines_rates -> InfinitePay Link/Maquininha)
-    const { rate, ratePercent, source: rateSource, passInterestToCustomer } = await resolveInfinitePayWebhookRate(db, paymentMethod, installments);
-    console.log(`[InfinitePay Webhook] Taxa resolvida (${rateSource}): ${ratePercent.toFixed(2)}% (Parcelas: ${installments}, Repassa juros: ${passInterestToCustomer})`);
-
     // 1. Check if it's an Online Order
     const { data: order, error: fetchError } = await firebase
       .from('ap_online_orders')
@@ -1859,6 +1876,12 @@ const handleInfinitePayWebhook = async (req: any, res: any) => {
       .select('*')
       .eq('id', order_nsu)
       .maybeSingle();
+
+    const effectivePaymentMethod = paymentMethod || String(order?.paymentMethod || '');
+
+    // Determinar a taxa exata com base na tabela de links online InfinitePay (Pix 0%, Cartão 4.20%-16.66%)
+    const { rate, ratePercent, source: rateSource, passInterestToCustomer } = await resolveInfinitePayWebhookRate(db, effectivePaymentMethod, installments);
+    console.log(`[InfinitePay Webhook] Taxa resolvida (${rateSource}): ${ratePercent.toFixed(2)}% (Método: ${effectivePaymentMethod || 'cartão'}, Parcelas: ${installments}, Repassa juros: ${passInterestToCustomer})`);
 
     // Determinar o valor bruto base em reais (quando juros são repassados ao cliente, usa `amount` original da venda em vez de `paid_amount` com acréscimo de juros do comprador)
     const rawWebhookAmount = (passInterestToCustomer && installments > 1 && amount !== undefined)
@@ -1883,7 +1906,7 @@ const handleInfinitePayWebhook = async (req: any, res: any) => {
     const taxaFinanceira = Number((valorBruto * rate).toFixed(2));
     const valorLiquido = Number((valorBruto - taxaFinanceira).toFixed(2));
 
-    console.log(`[InfinitePay Fee Calculation] Bruto: R$ ${valorBruto}, Taxa (${(rate * 100).toFixed(2)}%): R$ ${taxaFinanceira}, Líquido: R$ ${valorLiquido}, Método: ${paymentMethod || 'não especificado'}, Parcelas: ${installments}`);
+    console.log(`[InfinitePay Fee Calculation] Bruto: R$ ${valorBruto}, Taxa (${(rate * 100).toFixed(2)}%): R$ ${taxaFinanceira}, Líquido: R$ ${valorLiquido}, Método: ${effectivePaymentMethod || 'não especificado'}, Parcelas: ${installments}`);
 
     if (order) {
       const currentStatus = String(order.status || '').toLowerCase();

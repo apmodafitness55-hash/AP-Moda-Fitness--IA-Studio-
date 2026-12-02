@@ -20,45 +20,66 @@ export const DEFAULT_INFINITEPAY_LINK_RATES: InfinitePayLinkRates = {
   pixFee: 0.00,
   passInterestToCustomer: false,
   creditInstallments: {
-    1: 3.16,
-    2: 4.38,
-    3: 4.98,
-    4: 5.58,
-    5: 6.18,
-    6: 6.78,
-    7: 7.38,
-    8: 7.98,
-    9: 8.58,
-    10: 9.18,
-    11: 9.78,
-    12: 10.38
+    1: 4.20,
+    2: 6.09,
+    3: 7.01,
+    4: 7.91,
+    5: 8.80,
+    6: 9.67,
+    7: 12.59,
+    8: 13.42,
+    9: 14.25,
+    10: 15.06,
+    11: 15.87,
+    12: 16.66
   }
 };
 
 export const DEFAULT_CARD_MACHINES: CardMachineConfig[] = [
   {
     id: 'infinitepay',
-    name: 'InfinitePay',
-    debitFee: 1.38,
+    name: 'InfinitePay (InfiniteTap Visa/Master)',
+    debitFee: 1.37,
     debitDiscount: 0,
     creditDiscount: 0,
     creditInstallments: {
-      1: 3.16,
-      2: 4.38,
-      3: 4.98,
-      4: 5.58,
-      5: 6.18,
-      6: 6.78,
-      7: 7.38,
-      8: 7.98,
-      9: 8.58,
-      10: 9.18,
-      11: 9.78,
-      12: 10.38
+      1: 3.15,
+      2: 5.39,
+      3: 6.12,
+      4: 6.85,
+      5: 7.57,
+      6: 8.28,
+      7: 8.99,
+      8: 9.69,
+      9: 10.38,
+      10: 11.06,
+      11: 11.74,
+      12: 12.40
     },
     linkRates: {
       ...DEFAULT_INFINITEPAY_LINK_RATES,
       creditInstallments: { ...DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments }
+    }
+  },
+  {
+    id: 'infinitepay-elo-amex',
+    name: 'InfinitePay (InfiniteTap Elo/Amex)',
+    debitFee: 2.58,
+    debitDiscount: 0,
+    creditDiscount: 0,
+    creditInstallments: {
+      1: 4.91,
+      2: 6.47,
+      3: 7.20,
+      4: 7.92,
+      5: 8.63,
+      6: 9.33,
+      7: 10.03,
+      8: 10.72,
+      9: 11.41,
+      10: 12.08,
+      11: 12.75,
+      12: 13.41
     }
   },
   {
@@ -147,24 +168,52 @@ export const DEFAULT_CARD_MACHINES: CardMachineConfig[] = [
   }
 ];
 
+function isLegacyInfinitePayTapDefaults(m: any): boolean {
+  if (!m) return false;
+  return (
+    Math.abs(Number(m.debitFee) - 1.38) < 0.001 &&
+    Math.abs(Number(m.creditInstallments?.[1]) - 3.16) < 0.001 &&
+    Math.abs(Number(m.creditInstallments?.[12]) - 10.38) < 0.001
+  );
+}
+
+function isLegacyInfinitePayLinkDefaults(link: any): boolean {
+  if (!link || !link.creditInstallments) return true;
+  return (
+    Math.abs(Number(link.creditInstallments?.[1]) - 3.16) < 0.001 &&
+    Math.abs(Number(link.creditInstallments?.[12]) - 10.38) < 0.001
+  );
+}
+
 function hydrateMachineConfigs(parsed: any[]): CardMachineConfig[] {
   if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CARD_MACHINES;
-  return parsed.map((m: any) => {
+  const hydrated = parsed.map((m: any) => {
     const def = DEFAULT_CARD_MACHINES.find(d => d.id === m?.id);
     if (m?.id === 'infinitepay') {
-      const baseInstallments = m.creditInstallments || def?.creditInstallments || {};
+      const migrateTap = isLegacyInfinitePayTapDefaults(m);
+      const effectiveTapDebit = migrateTap ? def!.debitFee : Number(m.debitFee ?? def!.debitFee);
+      const effectiveTapInstallments = migrateTap
+        ? { ...def!.creditInstallments }
+        : (m.creditInstallments || def!.creditInstallments);
+
       const existingLink = m.linkRates || {};
+      const migrateLink = isLegacyInfinitePayLinkDefaults(existingLink);
       const linkCreditInstallments: { [key: number]: number } = {};
       for (let i = 1; i <= 12; i++) {
         const rawVal = existingLink.creditInstallments?.[i];
-        linkCreditInstallments[i] =
-          rawVal !== undefined && rawVal !== null && !Number.isNaN(Number(rawVal))
-            ? Number(rawVal)
-            : Number(baseInstallments[i] ?? DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments[i] ?? 0);
+        linkCreditInstallments[i] = migrateLink
+          ? DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments[i]
+          : (rawVal !== undefined && rawVal !== null && !Number.isNaN(Number(rawVal))
+              ? Number(rawVal)
+              : DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments[i]);
       }
+
       return {
         ...(def || {}),
         ...m,
+        name: m.name === 'InfinitePay' ? def!.name : (m.name || def!.name),
+        debitFee: effectiveTapDebit,
+        creditInstallments: effectiveTapInstallments,
         linkRates: {
           pixFee:
             existingLink.pixFee !== undefined && !Number.isNaN(Number(existingLink.pixFee))
@@ -180,6 +229,16 @@ function hydrateMachineConfigs(parsed: any[]): CardMachineConfig[] {
       ...m
     };
   });
+
+  if (!hydrated.some(m => m.id === 'infinitepay-elo-amex')) {
+    const eloAmexDef = DEFAULT_CARD_MACHINES.find(d => d.id === 'infinitepay-elo-amex');
+    if (eloAmexDef) {
+      const idx = hydrated.findIndex(m => m.id === 'infinitepay');
+      hydrated.splice(idx >= 0 ? idx + 1 : 0, 0, eloAmexDef);
+    }
+  }
+
+  return hydrated;
 }
 
 export function getCardMachinesConfig(): CardMachineConfig[] {
@@ -238,7 +297,7 @@ export function calculateInfinitePayLinkEstimate(
   const machine = getInfinitePayMachineConfig();
   const linkRates = machine.linkRates || {
     ...DEFAULT_INFINITEPAY_LINK_RATES,
-    creditInstallments: machine.creditInstallments || DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments
+    creditInstallments: { ...DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments }
   };
 
   const passInterest =
@@ -248,17 +307,17 @@ export function calculateInfinitePayLinkEstimate(
 
   const pixFeePercent = Number(linkRates.pixFee ?? 0);
   const credit1xFeePercent = Number(
-    linkRates.creditInstallments?.[1] ?? machine.creditInstallments?.[1] ?? 3.16
+    linkRates.creditInstallments?.[1] ?? DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments[1]
   );
 
   const rawSelectedCreditPercent = Number(
-    linkRates.creditInstallments?.[inst] ?? machine.creditInstallments?.[inst] ?? credit1xFeePercent
+    linkRates.creditInstallments?.[inst] ?? DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments[inst] ?? credit1xFeePercent
   );
   const selectedCreditFeePercent =
     passInterest && inst > 1 ? credit1xFeePercent : rawSelectedCreditPercent;
 
   const raw12xPercent = Number(
-    linkRates.creditInstallments?.[12] ?? machine.creditInstallments?.[12] ?? 10.38
+    linkRates.creditInstallments?.[12] ?? DEFAULT_INFINITEPAY_LINK_RATES.creditInstallments[12]
   );
   const credit12xFeePercent = passInterest ? credit1xFeePercent : raw12xPercent;
 
@@ -290,6 +349,88 @@ export function calculateInfinitePayLinkEstimate(
     credit12xFeeAmount: c12x.fee,
     credit12xNetAmount: c12x.net
   };
+}
+
+/**
+ * Calculates net revenue for a completed sale using exact DB valor_liquido when present,
+ * or InfinitePay Online Link rates (0.00% Pix, 4.20%-16.66% Card) / machine rates as fallback.
+ */
+export function calculateSaleNetAmount(sale: any, machinesOverride?: CardMachineConfig[]): number {
+  if (!sale) return 0;
+  if (sale.valor_liquido !== undefined && sale.valor_liquido !== null && Number(sale.valor_liquido) > 0) {
+    return Number(sale.valor_liquido);
+  }
+
+  const machines = machinesOverride || getCardMachinesConfig();
+  const infinitePayMach = machines.find(m => m.id === 'infinitepay') || machines[0] || DEFAULT_CARD_MACHINES[0];
+  const linkRates = infinitePayMach.linkRates || DEFAULT_INFINITEPAY_LINK_RATES;
+  const pixRate = Math.max(0, Number(linkRates.pixFee ?? 0)) / 100; // 0.00% (integral)
+  const defaultDebitRate = (infinitePayMach.debitFee ?? 1.37) / 100;
+  const defaultOnline1xRate = (linkRates.creditInstallments?.[1] ?? 4.20) / 100;
+  const channelLower = String(sale.channel || '').toLowerCase();
+  const isOnlineSale =
+    channelLower.includes('online') ||
+    channelLower.includes('site') ||
+    channelLower.includes('e-commerce') ||
+    channelLower.includes('vitrine');
+
+  const totalAmount = Number(sale.total || 0);
+  let totalFee = 0;
+
+  const paymentsList = Array.isArray(sale.payments)
+    ? sale.payments
+    : (typeof sale.payments === 'string'
+        ? (() => { try { return JSON.parse(sale.payments); } catch { return []; } })()
+        : []);
+
+  if (Array.isArray(paymentsList) && paymentsList.length > 0) {
+    paymentsList.forEach((p: any) => {
+      const pAmount = Number(p.amount || 0);
+      if (p.netAmount !== undefined && p.netAmount !== null && pAmount > 0) {
+        totalFee += Math.max(0, pAmount - Number(p.netAmount));
+        return;
+      }
+
+      const method = String(p.method || '').toLowerCase();
+      let rate = 0;
+      if (method.includes('dinheiro') || method.includes('espécie') || method.includes('especie')) {
+        rate = 0;
+      } else if (method.includes('pix') && !method.includes('cart')) {
+        rate = pixRate;
+      } else if (method.includes('debit') || method.includes('debito') || method.includes('débito')) {
+        rate = p.cardFeePercent !== undefined ? Number(p.cardFeePercent) / 100 : defaultDebitRate;
+      } else if (
+        method.includes('link') ||
+        method.includes('infinite') ||
+        method.includes('credit') ||
+        method.includes('credito') ||
+        method.includes('crédito') ||
+        method.includes('cart')
+      ) {
+        if (p.cardFeePercent !== undefined) {
+          rate = Number(p.cardFeePercent) / 100;
+        } else {
+          const inst = Math.min(12, Math.max(1, Number(p.installments || 1)));
+          const isOnlineOrLink = method.includes('link') || method.includes('infinite') || isOnlineSale;
+          if (isOnlineOrLink) {
+            if (linkRates.passInterestToCustomer && inst > 1) {
+              rate = defaultOnline1xRate;
+            } else {
+              rate = (linkRates.creditInstallments?.[inst] ?? (defaultOnline1xRate * 100)) / 100;
+            }
+          } else {
+            const mach = machines.find(m => m.id === p.cardMachine) || infinitePayMach;
+            rate = (mach?.creditInstallments?.[inst] ?? (defaultOnline1xRate * 100)) / 100;
+          }
+        }
+      }
+      totalFee += pAmount * rate;
+    });
+  } else {
+    totalFee = totalAmount * defaultOnline1xRate;
+  }
+
+  return Math.max(0, totalAmount - totalFee);
 }
 
 /**

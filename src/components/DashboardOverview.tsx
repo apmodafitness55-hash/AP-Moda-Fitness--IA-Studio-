@@ -41,7 +41,7 @@ import { getOptimizedImageUrl, handleImageFallback, getProductMainImage } from '
 import ThermalReceipt from './ThermalReceipt';
 import SalesGoalSimulator from './SalesGoalSimulator';
 import { getLocalDateKey, getLocalDateOffset } from '../utils/dateUtils';
-import { getCardMachinesConfig } from '../lib/cardMachines';
+import { getCardMachinesConfig, calculateSaleNetAmount } from '../lib/cardMachines';
 
 interface DashboardOverviewProps {
   products: Product[];
@@ -85,52 +85,9 @@ export default function DashboardOverview({
 
   const faturamentoLiquido = useMemo(() => {
     const machines = getCardMachinesConfig();
-    const infinitePayMach = machines.find(m => m.id === 'infinitepay') || machines[0];
-    const defaultDebitRate = (infinitePayMach?.debitFee ?? 1.38) / 100;
-    const defaultCredit1xRate = (infinitePayMach?.creditInstallments?.[1] ?? 3.16) / 100;
-
     return sales
       .filter(s => s.status === 'Concluída')
-      .reduce((sum, s) => {
-        // If exact valor_liquido was saved in the db by the InfinitePay webhook
-        if (s.valor_liquido !== undefined && s.valor_liquido !== null && s.valor_liquido > 0) {
-          return sum + s.valor_liquido;
-        }
-
-        // Fallback calculations for sales without pre-calculated database fields
-        const totalAmount = s.total;
-        let totalFee = 0;
-
-        const paymentsList = Array.isArray(s.payments)
-          ? s.payments
-          : (typeof s.payments === 'string' ? (() => { try { return JSON.parse(s.payments); } catch { return []; } })() : []);
-
-        if (Array.isArray(paymentsList) && paymentsList.length > 0) {
-          paymentsList.forEach((p: any) => {
-            if (p.netAmount !== undefined && p.netAmount !== null && p.amount) {
-              totalFee += Math.max(0, Number(p.amount) - Number(p.netAmount));
-              return;
-            }
-            const method = String(p.method || '').toLowerCase();
-            let rate = 0;
-            if (method.includes('pix') || method.includes('dinheiro')) {
-              rate = 0.00;
-            } else if (method.includes('debit') || method.includes('debito') || method.includes('débito')) {
-              rate = p.cardFeePercent !== undefined ? Number(p.cardFeePercent) / 100 : defaultDebitRate;
-            } else if (method.includes('credit') || method.includes('credito') || method.includes('crédito') || method.includes('infinite') || method.includes('link')) {
-              const inst = Math.min(12, Math.max(1, Number(p.installments || 1)));
-              const mach = machines.find(m => m.id === p.cardMachine) || infinitePayMach;
-              const configuredRate = (mach?.creditInstallments?.[inst] ?? (defaultCredit1xRate * 100)) / 100;
-              rate = p.cardFeePercent !== undefined ? Number(p.cardFeePercent) / 100 : configuredRate;
-            }
-            totalFee += (Number(p.amount) || 0) * rate;
-          });
-        } else {
-          totalFee = totalAmount * defaultCredit1xRate;
-        }
-
-        return sum + (totalAmount - totalFee);
-      }, 0);
+      .reduce((sum, s) => sum + calculateSaleNetAmount(s, machines), 0);
   }, [sales]);
 
   const totalVendasConcluidas = useMemo(() => {

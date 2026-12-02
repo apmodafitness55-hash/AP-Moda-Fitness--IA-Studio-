@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Product, Sale, Client, Transaction } from '../types';
 import { getLocalYearMonth } from '../utils/dateUtils';
+import { getCardMachinesConfig, calculateSaleNetAmount } from '../lib/cardMachines';
 
 interface DashboardExecutiveProps {
   products: Product[];
@@ -56,32 +57,10 @@ export default function DashboardExecutive({
   }, [sales]);
 
   const statsReceitaLiquida = useMemo(() => {
+    const machines = getCardMachinesConfig();
     return sales
       .filter(s => s.status === 'Concluída')
-      .reduce((sum, s) => {
-        if (s.valor_liquido !== undefined && s.valor_liquido !== null && s.valor_liquido > 0) {
-          return sum + s.valor_liquido;
-        }
-        const totalAmount = s.total || 0;
-        let totalFee = 0;
-        if (s.payments && Array.isArray(s.payments) && s.payments.length > 0) {
-          s.payments.forEach(p => {
-            const method = String(p.method || '').toLowerCase();
-            let rate = 0;
-            if (method.includes('pix')) {
-              rate = 0.00;
-            } else if (method.includes('debit') || method.includes('debito') || method.includes('débito')) {
-              rate = 0.0138;
-            } else if (method.includes('credit') || method.includes('credito') || method.includes('crédito') || method.includes('infinite') || method.includes('link')) {
-              rate = 0.0316;
-            }
-            totalFee += (p.amount || 0) * rate;
-          });
-        } else {
-          totalFee = totalAmount * 0.0316;
-        }
-        return sum + (totalAmount - totalFee);
-      }, 0);
+      .reduce((sum, s) => sum + calculateSaleNetAmount(s, machines), 0);
   }, [sales]);
 
   // 2. Ticket Médio
